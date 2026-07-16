@@ -49,7 +49,15 @@ CHook* CHookManager::HookFunction(void* pFunc, ICallingConvention* pConvention)
 		return pHook;
 	}
 	
-	pHook = new CHook(pFunc, pConvention);
+	try
+	{
+		pHook = new CHook(pFunc, pConvention);
+	}
+	catch (...)
+	{
+		delete pConvention;
+		throw;
+	}
 	m_Hooks.push_back(pHook);
 	return pHook;
 }
