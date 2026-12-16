@@ -60,65 +60,45 @@
 * @param pc		The program counter value that needs to be set (usually the next address from the source).
 * @noreturn
 */
-void check_thunks(unsigned char *dest, unsigned char *pc)
+void check_thunks(unsigned char* dest, unsigned char* pc)
 {
-#if defined _WIN32
-	return;
+#if defined(_WIN32)
+    (void)dest;
+    (void)pc;
 #else
-	/* Step write address back 4 to the start of the function address */
-	unsigned char *writeaddr = dest - 4;
-	unsigned char *calloffset = *(unsigned char **)writeaddr;
-	unsigned char *calladdr = (unsigned char *)(dest + (intptr_t)calloffset);
+    // Modified: decode a GCC i386 PIC thunk and preserve the original PC.
+    unsigned char* writeaddr = dest - 5;
+    if (*writeaddr != 0xE8)
+        return;
 
-	/* Lookup name of function being called */
-	if ((*calladdr == 0x8B) && (*(calladdr+2) == 0x24) && (*(calladdr+3) == 0xC3))
-	{
-		//a thunk maybe?
-		char movByte = IA32_MOV_REG_IMM;
+    int32_t displacement;
+    memcpy(&displacement, dest - 4, sizeof(displacement));
+    const uintptr_t target = reinterpret_cast<uintptr_t>(dest)
+                           + static_cast<uintptr_t>(displacement);
+    const unsigned char* thunk = reinterpret_cast<const unsigned char*>(target);
 
-		/* Calculate the correct mov opcode */
-		switch (*(calladdr+1))
-		{
-		case 0x04:
-			{
-				movByte += REG_EAX;
-				break;
-			}
-		case 0x1C:
-			{
-				movByte += REG_EBX;
-				break;
-			}
-		case 0x0C:
-			{
-				movByte += REG_ECX;
-				break;
-			}
-		case 0x14:
-			{
-				movByte += REG_EDX;
-				break;
-			}
-		default:
-			{
-				break;
-			}
-		}
+    // Only recognize exactly: mov reg,[esp]; ret.
+    if (thunk[0] != 0x8B || thunk[2] != 0x24 || thunk[3] != 0xC3)
+        return;
 
-		/* Move our write address back one to where the call opcode was */
-		writeaddr--;
+    unsigned char reg;
+    switch (thunk[1])
+    {
+        case 0x04: reg = 0; break; // EAX
+        case 0x0C: reg = 1; break; // ECX
+        case 0x14: reg = 2; break; // EDX
+        case 0x1C: reg = 3; break; // EBX
+        case 0x2C: reg = 5; break; // EBP
+        case 0x34: reg = 6; break; // ESI
+        case 0x3C: reg = 7; break; // EDI
+        default: return;           // Do not rewrite unknown instructions.
+    }
 
-
-		/* Write our mov */
-		*writeaddr = movByte;
-		writeaddr++;
-
-		/* Write the value - The provided program counter value */
-		*(void **)writeaddr = (void *)pc;
-		writeaddr += 4;
-	}
-
-	return;
+    // Replace the five-byte CALL with a five-byte MOV reg, imm32.
+    *writeaddr = static_cast<unsigned char>(0xB8 + reg);
+    const uint32_t original_pc = static_cast<uint32_t>(
+        reinterpret_cast<uintptr_t>(pc));
+    memcpy(writeaddr + 1, &original_pc, sizeof(original_pc));
 #endif
 }
 
@@ -321,7 +301,8 @@ int copy_bytes(unsigned char *func, unsigned char* dest, int required_len) {
 							*(long*)dest = ((func + *(long*)func) - dest);
 
 							//pRED* edit. func is the current address of the call address, +4 is the next instruction, so the value of $pc
-							check_thunks(dest+4, func+4);
+							if (opcode == 0xE8)
+							    check_thunks(dest + 4, func + 4);
 						}
 						else
 							*(short*)dest = ((func + *(short*)func) - dest);
